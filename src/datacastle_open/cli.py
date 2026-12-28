@@ -37,7 +37,7 @@ LOCAL_WEB_HTML = """<!doctype html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>DataCastle Open | Self-Hosted EU Compliance &amp; Freight Vault</title>
+<title>DataCastle Open | Self-Hosted EU Compliance & Freight Vault</title>
 <style>
   body { font-family: system-ui, -apple-system, sans-serif; background: #0b1020; color: #f8fafc; margin: 0; padding: 24px; }
   .wrap { max-width: 960px; margin: 0 auto; }
@@ -55,10 +55,10 @@ LOCAL_WEB_HTML = """<!doctype html>
 <div class="wrap">
   <div class="card">
     <h1>DataCastle Open — Local Sovereign Container</h1>
-    <p>100% self-hosted EU 3-Way Freight Reconciliation, TARIC Check &amp; EU AI Act Classifier. Zero data leaves this server.</p>
+    <p>100% self-hosted EU 3-Way Freight Reconciliation, TARIC Check & EU AI Act Classifier. Zero data leaves this server.</p>
   </div>
   <div class="banner">
-    <strong>Need Cloud AI PDF extraction, Live EU TARIC Duty Rates &amp; Multi-User Team Approvals?</strong>
+    <strong>Need Cloud AI PDF extraction, Live EU TARIC Duty Rates & Multi-User Team Approvals?</strong>
     Claim your Free Community Key (3 free cloud runs/mo) at <a href="https://datacastle.eu/open" target="_blank" rel="noreferrer">datacastle.eu/open</a>.
   </div>
   <div class="card">
@@ -67,7 +67,7 @@ LOCAL_WEB_HTML = """<!doctype html>
     <textarea id="inv" rows="4">[{"sku":"VLV-8481","description":"Hydraulic Valve","quantity":120,"unitPrice":145,"totalValue":17400,"weightKg":620,"tariffCode":"8481.80.59"}]</textarea>
     <label>Packing List / CMR Items JSON</label>
     <textarea id="pack" rows="4">[{"sku":"VLV-8481","description":"Hydraulic Valve","quantity":116,"weightKg":695,"tariffCode":"8481.20.90"}]</textarea>
-    <button onclick="runCheck()">Verify Locally &amp; Generate Seal</button>
+    <button onclick="runCheck()">Verify Locally & Generate Seal</button>
     <pre id="out">Ready.</pre>
   </div>
 </div>
