@@ -32,6 +32,9 @@ HIGH_RISK_DOMAIN_PATTERNS = {
     "social_scoring": re.compile(r"\b(?:social.?scor\w*|subliminal.?manipulat\w*)\b", re.I),
 }
 
+DEFAULT_TENANT_ID = "default"
+GENESIS_HASH = "0" * 64
+
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".next"}
 SCAN_EXTS = {".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".json", ".toml", ".yaml", ".yml"}
 
@@ -67,15 +70,52 @@ class SealLedger:
                 payload_sha256 TEXT NOT NULL,
                 summary_json TEXT NOT NULL,
                 prev_hash TEXT NOT NULL,
-                entry_hash TEXT NOT NULL
+                entry_hash TEXT NOT NULL,
+                tenant_id TEXT NOT NULL DEFAULT 'default'
             )
             """
         )
+        # Ledgers created before tenant-scoped exports have no tenant_id
+        # column; their existing seals belong to the default tenant.
+        columns = {str(row["name"]) for row in self.conn.execute("PRAGMA table_info(seals)").fetchall()}
+        if "tenant_id" not in columns:
+            self.conn.execute("ALTER TABLE seals ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'default'")
+        self.conn.execute("CREATE INDEX IF NOT EXISTS idx_seals_tenant_seq ON seals (tenant_id, seq)")
         self.conn.commit()
 
-    def append_seal(self, kind: str, status: str, payload_sha256: str, summary: Dict[str, Any] | None = None) -> Dict[str, Any]:
-        row = self.conn.execute("SELECT entry_hash FROM seals ORDER BY seq DESC LIMIT 1").fetchone()
-        prev_hash = str(row["entry_hash"]) if row else "0" * 64
+    @staticmethod
+    def _normalise_tenant_id(tenant_id: str | None) -> str:
+        return str(tenant_id or "").strip() or DEFAULT_TENANT_ID
+
+    @staticmethod
+    def _row_to_seal(r: sqlite3.Row) -> Dict[str, Any]:
+        return {
+            "seq": int(r["seq"]),
+            "timestamp": r["timestamp"],
+            "kind": r["kind"],
+            "status": r["status"],
+            "payload_sha256": r["payload_sha256"],
+            "summary": json.loads(r["summary_json"] or "{}"),
+            "prev_hash": r["prev_hash"],
+            "entry_hash": r["entry_hash"],
+            "tenant_id": r["tenant_id"],
+        }
+
+    def append_seal(
+        self,
+        kind: str,
+        status: str,
+        payload_sha256: str,
+        summary: Dict[str, Any] | None = None,
+        tenant_id: str | None = None,
+    ) -> Dict[str, Any]:
+        tenant = self._normalise_tenant_id(tenant_id)
+        # Each tenant has its own hash chain, so a tenant-scoped export is
+        # independently verifiable and contains no other tenant's hashes.
+        row = self.conn.execute(
+            "SELECT entry_hash FROM seals WHERE tenant_id = ? ORDER BY seq DESC LIMIT 1", (tenant,)
+        ).fetchone()
+        prev_hash = str(row["entry_hash"]) if row else GENESIS_HASH
         ts = datetime.now(timezone.utc).isoformat()
         summary_json = _canonical(summary or {})
         body = {
@@ -85,42 +125,59 @@ class SealLedger:
             "payload_sha256": str(payload_sha256),
             "summary_json": summary_json,
             "prev_hash": prev_hash,
+            "tenant_id": tenant,
         }
         entry_hash = _sha256(_canonical(body))
         cur = self.conn.execute(
             """
-            INSERT INTO seals (timestamp, kind, status, payload_sha256, summary_json, prev_hash, entry_hash)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO seals (timestamp, kind, status, payload_sha256, summary_json, prev_hash, entry_hash, tenant_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (ts, body["kind"], body["status"], body["payload_sha256"], summary_json, prev_hash, entry_hash),
+            (ts, body["kind"], body["status"], body["payload_sha256"], summary_json, prev_hash, entry_hash, tenant),
         )
         self.conn.commit()
         return {"seq": int(cur.lastrowid), **body, "entry_hash": entry_hash}
 
-    def list_seals(self, limit: int = 50) -> List[Dict[str, Any]]:
+    def list_seals(self, limit: int = 50, tenant_id: str | None = None) -> List[Dict[str, Any]]:
         safe_limit = max(1, min(200, int(limit)))
-        rows = self.conn.execute("SELECT * FROM seals ORDER BY seq DESC LIMIT ?", (safe_limit,)).fetchall()
-        out: List[Dict[str, Any]] = []
-        for r in rows:
-            out.append(
-                {
-                    "seq": int(r["seq"]),
-                    "timestamp": r["timestamp"],
-                    "kind": r["kind"],
-                    "status": r["status"],
-                    "payload_sha256": r["payload_sha256"],
-                    "summary": json.loads(r["summary_json"] or "{}"),
-                    "prev_hash": r["prev_hash"],
-                    "entry_hash": r["entry_hash"],
-                }
-            )
-        return out
+        if tenant_id is None:
+            rows = self.conn.execute("SELECT * FROM seals ORDER BY seq DESC LIMIT ?", (safe_limit,)).fetchall()
+        else:
+            rows = self.conn.execute(
+                "SELECT * FROM seals WHERE tenant_id = ? ORDER BY seq DESC LIMIT ?",
+                (self._normalise_tenant_id(tenant_id), safe_limit),
+            ).fetchall()
+        return [self._row_to_seal(r) for r in rows]
 
-    def verify_chain(self) -> Dict[str, Any]:
-        rows = self.conn.execute("SELECT * FROM seals ORDER BY seq ASC").fetchall()
-        expected_prev = "0" * 64
+    def export_seals(self, tenant_id: str) -> List[Dict[str, Any]]:
+        """Return every seal belonging to ``tenant_id``, oldest first.
+
+        Unlike :meth:`list_seals` this is not capped: a compliance export
+        must contain the tenant's complete chain.
+        """
+        rows = self.conn.execute(
+            "SELECT * FROM seals WHERE tenant_id = ? ORDER BY seq ASC",
+            (self._normalise_tenant_id(tenant_id),),
+        ).fetchall()
+        return [self._row_to_seal(r) for r in rows]
+
+    def verify_chain(self, tenant_id: str | None = None) -> Dict[str, Any]:
+        if tenant_id is None:
+            rows = self.conn.execute("SELECT * FROM seals ORDER BY seq ASC").fetchall()
+        else:
+            rows = self.conn.execute(
+                "SELECT * FROM seals WHERE tenant_id = ? ORDER BY seq ASC",
+                (self._normalise_tenant_id(tenant_id),),
+            ).fetchall()
+        expected_prev_by_tenant: Dict[str, str] = (
+            {} if tenant_id is None else {self._normalise_tenant_id(tenant_id): GENESIS_HASH}
+        )
+        # With several tenants, head_hash keeps its legacy meaning (the most
+        # recent seal overall); head_hashes carries each tenant's own head.
+        head_hash = GENESIS_HASH
         for r in rows:
-            if r["prev_hash"] != expected_prev:
+            tenant = str(r["tenant_id"])
+            if r["prev_hash"] != expected_prev_by_tenant.get(tenant, GENESIS_HASH):
                 return {"valid": False, "checked": len(rows), "broken_at_seq": int(r["seq"]), "reason": "prev_hash mismatch"}
             body = {
                 "timestamp": r["timestamp"],
@@ -129,11 +186,24 @@ class SealLedger:
                 "payload_sha256": r["payload_sha256"],
                 "summary_json": r["summary_json"],
                 "prev_hash": r["prev_hash"],
+                "tenant_id": tenant,
             }
             if _sha256(_canonical(body)) != r["entry_hash"]:
-                return {"valid": False, "checked": len(rows), "broken_at_seq": int(r["seq"]), "reason": "entry_hash tamper detected"}
-            expected_prev = r["entry_hash"]
-        return {"valid": True, "checked": len(rows), "head_hash": expected_prev}
+                # Seals written before tenant_id existed were hashed without
+                # it and belong to the default tenant. Accept that legacy
+                # form only there, so reassigning such a seal to another
+                # tenant still fails verification.
+                legacy_body = {k: v for k, v in body.items() if k != "tenant_id"}
+                if tenant != DEFAULT_TENANT_ID or _sha256(_canonical(legacy_body)) != r["entry_hash"]:
+                    return {"valid": False, "checked": len(rows), "broken_at_seq": int(r["seq"]), "reason": "entry_hash tamper detected"}
+            expected_prev_by_tenant[tenant] = r["entry_hash"]
+            head_hash = r["entry_hash"]
+        return {
+            "valid": True,
+            "checked": len(rows),
+            "head_hash": head_hash,
+            "head_hashes": expected_prev_by_tenant,
+        }
 
     def close(self) -> None:
         self.conn.close()

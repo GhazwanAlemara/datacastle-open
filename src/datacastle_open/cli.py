@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import argparse
+import hmac
 import json
 import os
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Mapping, Optional
 
 from datacastle_open.engine import (
     DATACASTLE_OPEN_BASE,
@@ -20,7 +22,7 @@ from datacastle_open.engine import (
     reconcile_3way_freight,
     validate_taric_code,
 )
-from datacastle_open.ledger import SealLedger, scan_repository
+from datacastle_open.ledger import DEFAULT_TENANT_ID, GENESIS_HASH, SealLedger, scan_repository
 from datacastle_open.web_ui import WEB_UI_HTML
 
 CONFIG_PATH = Path.home() / ".datacastle" / "config.json"
@@ -48,6 +50,38 @@ def _load_saved_api_key() -> str:
     return ""
 
 
+def _normalise_tenant_api_keys(raw: Mapping[Any, Any] | None) -> Dict[str, str]:
+    keys: Dict[str, str] = {}
+    for tenant_id, api_key in (raw or {}).items():
+        tenant = str(tenant_id).strip()
+        key = str(api_key).strip()
+        if tenant and key:
+            keys[tenant] = key
+    return keys
+
+
+def _load_tenant_api_keys() -> Dict[str, str]:
+    """Tenant API keys for the local API, from ``DATACASTLE_TENANT_API_KEYS``.
+
+    The value is a JSON object mapping tenant id to API key, e.g.
+    ``{"acme": "s3cret", "globex": "hunter2"}``. This is deliberately
+    separate from ``DATACASTLE_API_KEY``, which is the cloud key sent to
+    datacastle.eu and must not double as a local server credential.
+    Anything unparsable yields no keys, so authenticated endpoints fail
+    closed instead of falling back to unauthenticated access.
+    """
+    raw = (os.environ.get("DATACASTLE_TENANT_API_KEYS") or "").strip()
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    return _normalise_tenant_api_keys(parsed)
+
+
 def _print_footer(api_key: str) -> None:
     if not api_key:
         print(
@@ -58,25 +92,97 @@ def _print_footer(api_key: str) -> None:
         )
 
 
-def make_handler(ledger: SealLedger):
+def make_handler(ledger: SealLedger, tenant_api_keys: Mapping[str, str] | None = None):
+    # ``None`` loads tenant keys from the environment (the serve path);
+    # an explicit mapping (possibly empty) is used as given.
+    configured_keys = _load_tenant_api_keys() if tenant_api_keys is None else _normalise_tenant_api_keys(tenant_api_keys)
+
     class Handler(BaseHTTPRequestHandler):
-        def _send(self, code: int, body: bytes, content_type: str) -> None:
+        def _send(
+            self,
+            code: int,
+            body: bytes,
+            content_type: str,
+            extra_headers: Mapping[str, str] | None = None,
+        ) -> None:
             self.send_response(code)
             self.send_header("Content-Type", content_type)
             self.send_header("X-Content-Type-Options", "nosniff")
+            for name, value in (extra_headers or {}).items():
+                self.send_header(name, value)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+
+        def _authenticated_tenant(self) -> Optional[str]:
+            """Tenant id for a valid ``Authorization: Bearer <key>``, else None."""
+            scheme, _, token = (self.headers.get("Authorization") or "").partition(" ")
+            token = token.strip()
+            if scheme.lower() != "bearer" or not token:
+                return None
+            matched: Optional[str] = None
+            for tenant_id, api_key in configured_keys.items():
+                # Compare against every key so response timing does not
+                # reveal which tenant (if any) a guessed key belongs to.
+                if hmac.compare_digest(token.encode("utf-8"), api_key.encode("utf-8")):
+                    matched = tenant_id
+            return matched
+
+        def _send_unauthorized(self) -> None:
+            self._send(
+                401,
+                b'{"error":"Unauthorized"}',
+                "application/json",
+                {"WWW-Authenticate": "Bearer"},
+            )
 
         def do_GET(self) -> None:
             parsed = urllib.parse.urlparse(self.path)
             if parsed.path == "/health":
                 self._send(200, b'{"status":"ok","engine":"datacastle-open","version":"2.0.0","license":"AGPL-3.0"}', "application/json")
                 return
+            if parsed.path == "/api/seals/export":
+                tenant_id = self._authenticated_tenant()
+                if tenant_id is None:
+                    self._send_unauthorized()
+                    return
+                seals = ledger.export_seals(tenant_id)
+                metadata = {
+                    "type": "metadata",
+                    "tenant_id": tenant_id,
+                    "count": len(seals),
+                    "head_hash": seals[-1]["entry_hash"] if seals else GENESIS_HASH,
+                    "exported_at": datetime.now(timezone.utc).isoformat(),
+                }
+                lines = [json.dumps(metadata, sort_keys=True)]
+                lines.extend(json.dumps({"type": "seal", **seal}, sort_keys=True) for seal in seals)
+                self._send(
+                    200,
+                    ("\n".join(lines) + "\n").encode("utf-8"),
+                    "application/x-ndjson",
+                    {
+                        "Content-Disposition": 'attachment; filename="datacastle-seals-export.ndjson"',
+                        "Cache-Control": "no-store",
+                    },
+                )
+                return
             if parsed.path == "/api/seals":
+                # The local web UI reads this without credentials (see
+                # SECURITY.md: trusted network / authenticating proxy).
+                # A caller that does authenticate only sees its own seals.
+                tenant_id = None
+                if self.headers.get("Authorization") is not None:
+                    tenant_id = self._authenticated_tenant()
+                    if tenant_id is None:
+                        self._send_unauthorized()
+                        return
                 qs = urllib.parse.parse_qs(parsed.query)
-                limit = int((qs.get("limit") or ["50"])[0])
-                out = json.dumps({"seals": ledger.list_seals(limit=limit)}, indent=2).encode("utf-8")
+                try:
+                    limit = int((qs.get("limit") or ["50"])[0])
+                except ValueError:
+                    self._send(400, b'{"error":"limit must be an integer"}', "application/json")
+                    return
+                out = json.dumps({"seals": ledger.list_seals(limit=limit, tenant_id=tenant_id)}, indent=2).encode("utf-8")
                 self._send(200, out, "application/json")
                 return
             if parsed.path == "/api/ledger/verify":
@@ -86,6 +192,17 @@ def make_handler(ledger: SealLedger):
             self._send(200, WEB_UI_HTML.encode("utf-8"), "text/html; charset=utf-8")
 
         def do_POST(self) -> None:
+            # Authenticated callers seal into their own tenant's chain;
+            # unauthenticated local UI calls keep using the default tenant.
+            # A supplied-but-invalid credential is rejected rather than
+            # silently downgraded to the default tenant.
+            tenant_id = DEFAULT_TENANT_ID
+            if self.headers.get("Authorization") is not None:
+                authenticated = self._authenticated_tenant()
+                if authenticated is None:
+                    self._send_unauthorized()
+                    return
+                tenant_id = authenticated
             try:
                 length = int(self.headers.get("Content-Length", "0"))
                 if length < 0 or length > 1_048_576:
@@ -127,8 +244,12 @@ def make_handler(ledger: SealLedger):
                 return
 
             seal = generate_tamper_evident_seal(result, api_key=_load_saved_api_key(), sync_cloud=False)
-            ledger_entry = ledger.append_seal(kind=kind, status=status, payload_sha256=seal["sha256"], summary={"status": status})
-            out = json.dumps({"result": result, "seal": seal, "ledger_seq": ledger_entry["seq"]}, indent=2).encode("utf-8")
+            ledger_entry = ledger.append_seal(
+                kind=kind, status=status, payload_sha256=seal["sha256"], summary={"status": status}, tenant_id=tenant_id
+            )
+            out = json.dumps(
+                {"result": result, "seal": seal, "ledger_seq": ledger_entry["seq"], "tenant_id": tenant_id}, indent=2
+            ).encode("utf-8")
             self._send(200, out, "application/json")
 
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
@@ -139,8 +260,17 @@ def make_handler(ledger: SealLedger):
 
 def _serve_local(port: int, db_path: Optional[str] = None) -> int:
     ledger = SealLedger(db_path)
-    server = HTTPServer(("0.0.0.0", port), make_handler(ledger))
+    tenant_api_keys = _load_tenant_api_keys()
+    server = HTTPServer(("0.0.0.0", port), make_handler(ledger, tenant_api_keys))
     print(f"[datacastle-open] Self-hosted v2.0 UI & API running on http://0.0.0.0:{port}", flush=True)
+    if tenant_api_keys:
+        print(f"[datacastle-open] Seal export enabled for {len(tenant_api_keys)} tenant(s)", flush=True)
+    else:
+        print(
+            "[datacastle-open] Seal export disabled: set DATACASTLE_TENANT_API_KEYS "
+            '(JSON object mapping tenant id to API key) to enable GET /api/seals/export',
+            flush=True,
+        )
     try:
         server.serve_forever()
     finally:
