@@ -3,7 +3,13 @@ services:
     build: .
     container_name: datacastle-open
     ports:
-      - "8090:8090"
+      - "${DATACASTLE_PORT:-8090}:8090"
     environment:
       - DATACASTLE_API_KEY=${DATACASTLE_API_KEY:-}
+      - DATACASTLE_DB_PATH=/app/data/datacastle.db
+    volumes:
+      - datacastle_data:/app/data
     restart: unless-stopped
+
+volumes:
+  datacastle_data:

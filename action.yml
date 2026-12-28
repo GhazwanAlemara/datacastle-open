@@ -1,0 +1,35 @@
+name: "DataCastle EU AI Act Repo Scanner"
+description: "Zero-dependency scan of AI framework imports and EU AI Act (Regulation (EU) 2024/1689) risk triggers with a SHA-256 tamper-evident seal."
+author: "Data Genius LLC (datacastle.eu)"
+branding:
+  icon: "shield"
+  color: "yellow"
+
+inputs:
+  path:
+    description: "Repository path to scan"
+    required: false
+    default: "."
+  sector:
+    description: "Optional deployment sector (e.g. healthcare, finance, hr, logistics)"
+    required: false
+    default: ""
+  fail_on_high_risk:
+    description: "Exit non-zero if HIGH_RISK or PROHIBITED indicators are detected"
+    required: false
+    default: "false"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.11"
+    - name: Run EU AI Act repository scan
+      shell: bash
+      run: |
+        PYTHONPATH="${{ github.action_path }}/src" python -m datacastle_open.cli scan-repo \
+          --path "${{ inputs.path }}" \
+          --sector "${{ inputs.sector }}" \
+          ${{ inputs.fail_on_high_risk == 'true' && '--fail-on-high-risk' || '' }}

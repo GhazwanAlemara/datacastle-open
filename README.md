@@ -1,25 +1,16 @@
-# DataCastle Open — Self-Hosted EU Customs, Freight & EU AI Act Engine
+# DataCastle Open v2.0 — Self-Hosted EU Customs, Freight & EU AI Act Suite
 
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![EU Data Sovereignty](https://img.shields.io/badge/EU_Sovereign-Zero_Data_Leaves-green.svg)](https://datacastle.eu/open)
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL_3.0-blue.svg)](LICENSE)
+[![Zero Runtime Dependencies](https://img.shields.io/badge/runtime_deps-0-green.svg)](pyproject.toml)
 
-**Stop paying legacy logistics suites thousands per seat just to catch customs holds before border filing.**
-
-`datacastle-open` is the open-source, self-hostable local engine from [DataCastle.eu](https://datacastle.eu/open). It runs 100% locally in Docker or Python so your confidential supplier invoices, freight rates, and customs declarations never leave your network.
-
-```
-Commercial Invoice ──┐
-Packing List       ──┼──▶ datacastle-open (Local) ──▶ SHA-256 Tamper Seal
-CMR Waybill        ──┘          │
-                                ▼ (Optional Free Community Key)
-                         DataCastle.eu EU Cloud (AI PDF OCR + Live TARIC Duty)
-```
+**Self-host deterministic EU 3-way freight reconciliation, TARIC validation, EU AI Act Annex III classification, a CI/CD repository scanner, and a SQLite hash-chained audit ledger in 60 seconds. Zero data leaves your network.**
 
 ---
 
-## 30-Second Quickstart
+## 60-Second Quickstart
 
-### Option 1: Docker Compose (Self-Hosted Web UI + API)
+### Option 1: Docker Compose (Web UI + API + Persistent SQLite Ledger)
+
 ```bash
 git clone https://github.com/GhazwanAlemara/datacastle-open.git
 cd datacastle-open
@@ -27,37 +18,46 @@ docker compose up -d
 # Open http://localhost:8090
 ```
 
-### Option 2: Python CLI
+### Option 2: Local Python CLI (`>=3.10`, zero dependencies)
+
 ```bash
-pip install datacastle-open
-# Run the built-in Nordic freight discrepancy check immediately:
-datacastle-open reconcile --demo
+PYTHONPATH=src python -m datacastle_open.cli reconcile --demo
+PYTHONPATH=src python -m datacastle_open.cli taric 8481.80.59 --desc "Hydraulic valve"
+PYTHONPATH=src python -m datacastle_open.cli scan-repo --path .
+PYTHONPATH=src python -m datacastle_open.cli verify-ledger
+PYTHONPATH=src python -m unittest discover -s tests -v
+```
 
-# Validate an EU TARIC / CN customs code:
-datacastle-open taric 8481.80.59 --desc "Hydraulic pressure valve"
+### Option 3: GitHub Action (EU AI Act CI Check)
 
-# Classify a system under the EU AI Act (Regulation EU 2024/1689):
-datacastle-open ai-act --system "Automated CV screening for candidate ranking"
+```yaml
+- uses: GhazwanAlemara/datacastle-open@main
+  with:
+    path: "."
+    sector: "hr"
+    fail_on_high_risk: "false"
 ```
 
 ---
 
-## Free Self-Hosted vs. DataCastle EU Sovereign Cloud
+## Skip Docker — EU Cloud & Enterprise (`/ee/`)
 
-| Capability | `datacastle-open` (Apache-2.0) | Community Free Key (`dc_free_`) | DataCastle Pro / Partner (`datacastle.eu`) |
-| :--- | :--- | :--- | :--- |
-| 3-Way Freight Reconciliation (JSON) | **Unlimited ($0)** | **Unlimited** | **Unlimited + Multi-User Approval** |
-| TARIC / CN Code Syntax Check | **Unlimited ($0)** | **Unlimited** | **Live EU Duty & Sanctions Sync** |
-| EU AI Act Risk Classifier | **Unlimited ($0)** | **Unlimited** | **Audit-Ready Annex IV Vault** |
-| SHA-256 Tamper-Evident Seals | **Local Offline** | **Cloud Registry Sync** | **Signed PDF Certificates** |
-| Cloud AI OCR for Messy PDF Scans | — | **3 Free / Month** | **Automated Inbox Ingestion** |
-| White-Label Client Portal | — | — | **Included (Partner Tier)** |
+| Plan | Price | Best For |
+| :--- | :--- | :--- |
+| **Self-Hosted Open Core** | **EUR 0 forever** | Local Docker suite, CLI, GitHub Action & SQLite ledger (AGPL-3.0) |
+| **Founding Pro (10-seat lock)** | **EUR 74/mo** | Cloud AI PDF OCR on scanned invoices/CMRs, live TARIC duty tables |
+| **Professional** | **EUR 499/mo** | Multi-source governance, daily auto-scanning, 500 AI fixes/mo |
+| **Sovereign Node** | **EUR 2,000/mo** | Dedicated EU node, unlimited fixes, ERP/TMS pipelines |
+| **Sovereign Enterprise (`/ee/`)** | **EUR 5,000/mo** | Air-gapped on-prem `/ee/`, SAP connectors, SAML/SSO, RBAC & SLA |
 
-### Claim Your Free Community API Key
-Unlock **3 free Cloud AI PDF extractions & live EU TARIC lookups per month** with one click at **[https://datacastle.eu/open](https://datacastle.eu/open)**, then activate locally:
+If your first audit packet is wrong, you pay nothing.
 
-```bash
-datacastle-open activate dc_free_your_key_here
-```
+Deploy EU Cloud: [https://datacastle.eu/open](https://datacastle.eu/open)
 
-No Docker? Test the exact same engine right in your browser with zero login at **[https://datacastle.eu/open](https://datacastle.eu/open)**.
+---
+
+## Licensing
+
+- Core engine, SQLite ledger, web UI, CLI, and GitHub Action: **GNU AGPL-3.0** (`LICENSE`).
+- Enterprise modules under `/ee/`: proprietary commercial license (`ee/LICENSE-EE`).
+- Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md).
