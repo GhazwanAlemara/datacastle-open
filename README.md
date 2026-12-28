@@ -42,6 +42,34 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 
 ---
 
+## Reconcile CSV exports
+
+When running from source, pass a file for each side. A `.csv` extension selects
+CSV. Other files are read as JSON arrays, so you can also mix the two formats.
+
+```bash
+PYTHONPATH=src python -m datacastle_open.cli reconcile --invoice invoice.csv --packing packing.csv
+```
+
+Use comma-separated UTF-8 files with the same column names as the JSON fields.
+Each row needs `quantity` and either `sku` or `description`. Use a decimal point
+for numbers. Leave optional fields blank to omit them. For example, these files
+report a quantity mismatch for SKU `0007` and calculate the invoice value as 10.
+
+`invoice.csv`
+
+```csv
+sku,description,quantity,unitPrice,totalValue,weightKg,tariffCode
+0007,"Valve, steel",4,2.50,,0.30,84818059
+```
+
+`packing.csv`
+
+```csv
+sku,quantity,grossWeightKg,hsCode
+0007,3,0.30,84818059
+```
+
 ## Skip Docker — EU Cloud & Enterprise (`/ee/`)
 
 | Plan | Price | Best For |

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
+import math
 import os
 import sys
 import urllib.error
@@ -34,6 +36,60 @@ DEMO_PACKING = [
     {"sku": "VLV-8481", "description": "Hydraulic Pressure Control Valve", "quantity": 120, "weightKg": 620.0, "tariffCode": "8481.20.90"},
     {"sku": "PMP-8413", "description": "Centrifugal Industrial Coolant Pump", "quantity": 36, "weightKg": 1120.0, "tariffCode": "8413.70.51"},
 ]
+
+
+_NUMERIC_COLUMNS = {"quantity", "unitPrice", "totalValue", "weightKg", "grossWeightKg"}
+
+
+def _csv_line_item(fields: list[str], row: list[str], location: str) -> Dict[str, Any]:
+    if len(row) != len(fields):
+        raise ValueError(f"{location}: expected {len(fields)} columns, got {len(row)}")
+
+    item: Dict[str, Any] = {}
+    for name, value in zip(fields, row):
+        value = value.strip()
+        if not value:
+            continue  # Leave optional fields absent so the engine can derive totals.
+        if name not in _NUMERIC_COLUMNS:
+            item[name] = value
+            continue
+        try:
+            number = float(value)
+        except ValueError:
+            raise ValueError(f"{location}: invalid number in {name}") from None
+        if not math.isfinite(number):
+            raise ValueError(f"{location}: non-finite number in {name}")
+        item[name] = number
+
+    if "quantity" not in item or not (item.get("sku") or item.get("description")):
+        raise ValueError(f"{location}: expected quantity and either sku or description")
+    return item
+
+
+def load_line_items(path: Path) -> list[Dict[str, Any]]:
+    """Read a JSON array or a CSV export with the same field names."""
+    if path.suffix.lower() != ".csv":
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    items = []
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        reader = csv.reader(stream, strict=True)
+        try:
+            fields = [name.strip() for name in next(reader, [])]
+            if "quantity" not in fields or not {"sku", "description"}.intersection(fields):
+                raise ValueError(f"{path}: expected quantity and either sku or description")
+            if "" in fields or len(set(fields)) != len(fields):
+                raise ValueError(f"{path}: blank or duplicate column name")
+
+            for row in reader:
+                if row:
+                    items.append(_csv_line_item(fields, row, f"{path}:{reader.line_num}"))
+        except csv.Error as exc:
+            raise ValueError(f"{path}:{reader.line_num}: {exc}") from exc
+
+    if not items:
+        raise ValueError(f"{path}: no line items")
+    return items
 
 
 def _load_saved_api_key() -> str:
@@ -153,8 +209,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_rec = sub.add_parser("reconcile", help="3-way Commercial Invoice vs Packing List / CMR check")
-    p_rec.add_argument("--invoice", help="Path to invoice line-items JSON")
-    p_rec.add_argument("--packing", help="Path to packing/CMR line-items JSON")
+    p_rec.add_argument("--invoice", help="Path to invoice line items (JSON or CSV)")
+    p_rec.add_argument("--packing", help="Path to packing/CMR line items (JSON or CSV)")
     p_rec.add_argument("--currency", default="EUR")
     p_rec.add_argument("--demo", action="store_true", help="Run built-in Nordic shipment discrepancy demo")
 
@@ -188,8 +244,13 @@ def main(argv: Optional[list[str]] = None) -> int:
         if args.demo or (not args.invoice and not args.packing):
             inv, pack = DEMO_INVOICE, DEMO_PACKING
         else:
-            inv = json.loads(Path(args.invoice).read_text(encoding="utf-8"))
-            pack = json.loads(Path(args.packing).read_text(encoding="utf-8"))
+            if not args.invoice or not args.packing:
+                p_rec.error("provide both --invoice and --packing")
+            try:
+                inv = load_line_items(Path(args.invoice))
+                pack = load_line_items(Path(args.packing))
+            except (OSError, ValueError) as exc:
+                p_rec.error(str(exc))
         res = reconcile_3way_freight(inv, pack, currency=args.currency)
         seal = generate_tamper_evident_seal(res, api_key=api_key)
         print(json.dumps({"result": res, "seal": seal}, indent=2))
