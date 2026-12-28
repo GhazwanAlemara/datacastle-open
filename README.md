@@ -21,10 +21,12 @@ docker compose up -d
 ### Option 2: Local Python CLI (`>=3.10`, zero dependencies)
 
 ```bash
-PYTHONPATH=src python -m datacastle_open.cli reconcile --demo
-PYTHONPATH=src python -m datacastle_open.cli taric 8481.80.59 --desc "Hydraulic valve"
-PYTHONPATH=src python -m datacastle_open.cli scan-repo --path .
-PYTHONPATH=src python -m datacastle_open.cli verify-ledger
+pip install https://github.com/GhazwanAlemara/datacastle-open/releases/download/v2.0.0/datacastle_open-2.0.0-py3-none-any.whl
+datacastle-open reconcile --demo
+datacastle-open taric 8481.80.59 --desc "Hydraulic valve"
+datacastle-open scan-repo --path .
+datacastle-open verify-ledger
+# Or run from source:
 PYTHONPATH=src python -m unittest discover -s tests -v
 ```
 
