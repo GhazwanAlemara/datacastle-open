@@ -42,6 +42,37 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 
 ---
 
+## Compliance Export (JSONL)
+
+`GET /api/seals/export` downloads the seal ledger as newline-delimited JSON
+(`application/x-ndjson`, sent as an attachment). The first line is metadata —
+including the `head_hash` of the exported chain and the seal `count` —
+followed by one JSON object per seal, oldest first.
+
+The export is authenticated and tenant-scoped: each tenant has its own
+hash chain, and a caller only ever receives its own seals. Configure tenant
+API keys (a JSON object mapping tenant id to API key) before starting the
+server, then send the key as a bearer token:
+
+```bash
+export DATACASTLE_TENANT_API_KEYS='{"acme": "change-me-acme", "globex": "change-me-globex"}'
+datacastle-open serve --port 8090
+
+curl -H "Authorization: Bearer change-me-acme" \
+  http://localhost:8090/api/seals/export -o datacastle-seals-export.ndjson
+```
+
+Seals created through the API with the same bearer token are recorded under
+that tenant; unauthenticated local UI calls use the `default` tenant (give it
+a key in the map above to export those seals). Without
+`DATACASTLE_TENANT_API_KEYS` the export endpoint rejects every request.
+This key map is separate from `DATACASTLE_API_KEY`, the cloud key for
+datacastle.eu. The remaining local endpoints are unauthenticated — keep the
+server on a trusted network or behind an authenticating reverse proxy (see
+[SECURITY.md](SECURITY.md)).
+
+---
+
 ## Skip Docker — EU Cloud & Enterprise (`/ee/`)
 
 | Plan | Price | Best For |
