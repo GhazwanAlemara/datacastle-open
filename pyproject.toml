@@ -7,13 +7,12 @@ name = "datacastle-open"
 version = "2.0.0"
 description = "Open-source self-hosted EU freight 3-way reconciliation, TARIC validator, EU AI Act CI scanner & SQLite hash-chained audit ledger (AGPL-3.0 + /ee/)."
 readme = "README.md"
-license = { text = "AGPL-3.0-only" }
+license = "AGPL-3.0-only"
 requires-python = ">=3.10"
 authors = [{ name = "Data Genius LLC", email = "ghazwan@datacastle.eu" }]
 keywords = ["customs", "taric", "freight", "eu-ai-act", "compliance", "reconciliation", "self-hosted", "docker"]
 classifiers = [
   "Development Status :: 5 - Production/Stable",
-  "License :: OSI Approved :: GNU Affero General Public License v3 (AGPLv3)",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
